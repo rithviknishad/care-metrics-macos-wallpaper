@@ -1,0 +1,182 @@
+# Builds the app on every push and pull request, and publishes a GitHub Release when a
+# version tag (v1.2.3, or v1.2.3-beta.1 for a pre-release) is pushed.
+#
+# Builds are ad-hoc signed. Add these repository secrets to sign with a Developer ID and
+# notarize instead (all six are needed):
+#   MACOS_CERTIFICATE           Developer ID Application certificate + key, as a base64 .p12
+#   MACOS_CERTIFICATE_PASSWORD  the .p12's password
+#   MACOS_SIGNING_IDENTITY      e.g. "Developer ID Application: Your Name (TEAMID)"
+#   NOTARY_API_KEY              App Store Connect API key, as a base64 .p8
+#   NOTARY_KEY_ID               that key's ID
+#   NOTARY_ISSUER               the issuer ID shown with it
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Build app
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      SIGNED: ${{ secrets.MACOS_CERTIFICATE != '' && secrets.MACOS_SIGNING_IDENTITY != '' && secrets.NOTARY_API_KEY != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER != '' }}
+    outputs:
+      name: ${{ steps.meta.outputs.name }}
+      signed: ${{ env.SIGNED }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Work out the version
+        id: meta
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Release tags look like v1.2.3 or v1.2.3-beta.1, not $GITHUB_REF_NAME"
+              exit 1
+            fi
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "name=Care-Live-Wallpaper-$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "name=Care-Live-Wallpaper-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Import the Developer ID certificate
+        if: env.SIGNED == 'true'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -hex 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          existing=()
+          while IFS= read -r line; do existing+=("$(xargs <<< "$line")"); done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+
+      - name: Build
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          SIGN_IDENTITY: ${{ env.SIGNED == 'true' && secrets.MACOS_SIGNING_IDENTITY || '-' }}
+          REQUIRE_UNIVERSAL: "1"
+        run: ./build.sh
+
+      - name: Notarize
+        if: env.SIGNED == 'true'
+        env:
+          NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          key="$RUNNER_TEMP/notary.p8"
+          printf '%s' "$NOTARY_API_KEY" | base64 --decode > "$key"
+          ditto -c -k --keepParent "build/Care Live Wallpaper.app" "$RUNNER_TEMP/notarize.zip"
+          result="$(xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait --output-format json)"
+          echo "$result"
+          if [ "$(jq -r .status <<< "$result")" != "Accepted" ]; then
+            xcrun notarytool log "$(jq -r .id <<< "$result")" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" || true
+            rm -f "$key"
+            exit 1
+          fi
+          rm -f "$key"
+          xcrun stapler staple "build/Care Live Wallpaper.app"
+          spctl --assess --type execute --verbose "build/Care Live Wallpaper.app"
+
+      - name: Package
+        env:
+          NAME: ${{ steps.meta.outputs.name }}
+        run: |
+          mkdir -p dist
+          # ditto keeps the code signature, symlinks and extended attributes intact.
+          ditto -c -k --sequesterRsrc --keepParent "build/Care Live Wallpaper.app" "dist/$NAME.zip"
+          (cd dist && shasum -a 256 "$NAME.zip" > "$NAME.zip.sha256" && cat "$NAME.zip.sha256")
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.meta.outputs.name }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Remove the signing keychain
+        if: always() && env.SIGNED == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write     # create the release
+      id-token: write     # sign the provenance attestation
+      attestations: write # store it
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.name }}
+          path: dist
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.zip
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.build.outputs.name }}
+          SIGNED: ${{ needs.build.outputs.signed }}
+        run: |
+          {
+            echo "## Install"
+            echo
+            echo "1. Download **$NAME.zip** below and open it."
+            echo "2. Drag **Care Live Wallpaper** into Applications, then open it. It runs from the menu bar."
+            echo
+            if [ "$SIGNED" != "true" ]; then
+              echo "This build isn't notarized by Apple, so macOS blocks it the first time you open it. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Or, in Terminal:"
+              echo
+              echo '```bash'
+              echo 'xattr -dr com.apple.quarantine "/Applications/Care Live Wallpaper.app"'
+              echo '```'
+              echo
+            fi
+            echo "Needs macOS 14 or later, on Apple silicon or Intel."
+            echo
+            echo "To check the download was built here from this tag:"
+            echo
+            echo '```bash'
+            echo "gh attestation verify $NAME.zip -R $GITHUB_REPOSITORY"
+            echo '```'
+            echo
+          } > notes.md
+          flags=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Care Live Wallpaper $GITHUB_REF_NAME" \
+            --notes-file notes.md --generate-notes \
+            --verify-tag "${flags[@]}"
