@@ -1,0 +1,93 @@
+# Care Live Wallpaper
+
+An animated macOS desktop built from the Care pixel mark: the heart-plus beats over a glowing pixel grid. Each beat sends a ripple out across the grid in the outline of the mark itself (its two lobes, the notch, the stepped rows down to the point) with softened corners, and a pixel ECG trace sweeps through the plus's cross-bar. Small plus signs and Care marks blink in and out across the grid. Below the mark, a running count of patient care recorded on Care ticks up live, with the Care metrics dashboard's other highlights underneath. All numbers come from the public data behind [metrics.ohc.network](https://metrics.ohc.network).
+
+- **`web/index.html`**: the scene, a self-contained WebGL2 page, so it also works in a browser or in wallpaper apps such as Plash.
+- **`web/pace.js`**: the live estimate behind the count, ported from the dashboard (`src/lib/pace.ts` in `ohcnetwork/care_metrics`).
+- **`macos/`**: a small AppKit host that shows the page behind the desktop icons on every display, with a menu bar item.
+
+## Build and run
+
+Needs macOS 14 or later and the Xcode Command Line Tools (`xcode-select --install`).
+
+```bash
+git clone https://github.com/rithviknishad/care-metrics-macos-wallpaper.git
+```
+
+```bash
+cd care-metrics-macos-wallpaper && ./build.sh
+```
+
+```bash
+open "build/Care Live Wallpaper.app"
+```
+
+To keep it, drag `build/Care Live Wallpaper.app` into `/Applications`, then turn on **Open at Login** from its menu bar icon.
+
+## Menu bar options
+
+| Menu | Choices |
+| --- | --- |
+| Heart Rate | Sleeping 40 · Calm 46 (default) · Resting 56 · Active 72 bpm |
+| Mark Size | Small, Medium (default, about 1/6 of the screen height), Large |
+| Effects | ECG trace, heartbeat ripples, ambient pixels, cursor glow, Care metrics |
+| Appearance | Match System, Dark, Light |
+| Pixel Grid | Fine (5 grid pixels per mark pixel), Classic (3, chunkier) |
+| Frame Rate | Auto (60 fps on power, 30 fps on battery or in Low Power Mode), 60, 30 |
+
+**Open Care Metrics Dashboard** opens [metrics.ohc.network](https://metrics.ohc.network), and the menu shows the date of the data being displayed.
+
+## Care metrics readout
+
+The readout is set in Figtree, the Care UI typeface; `web/fonts` bundles it under the SIL Open Font License. It is styled like the vitals on a patient monitor, with no box behind it. The grid stays intact, but its glow, sparkles and ripples go quiet under the text so it reads cleanly. Nothing rotates: everything stays in place.
+
+**Patient care recorded** is the running number, the same live estimate as the counter at the top of [metrics.ohc.network](https://metrics.ohc.network):
+
+- Each deployment's last nightly count of encounters, plus its average daily increase over the last 7 complete days, projected forward from when that count was taken (for at most 36 hours).
+- The projection follows the time of day in IST: about 1.8x the daily average between 7 am and 7 pm, about 0.2x at night, adding up to the same daily total.
+- Retired deployments' final counts are included, as on the dashboard.
+- The count grows like real arrivals: one at a time (now and then two), at random gaps that match the current rate. It is steered to stay close to the estimate and never counts down.
+- Changed digits roll up into place and glow briefly, and each new encounter lights a small plus somewhere on the grid.
+- On first show it counts up from the last real count to the current estimate.
+
+Under it, the dashboard's other highlights are shown as small figures:
+
+| Figure | Example | From |
+| --- | --- | --- |
+| Patients registered | 18,90,380 | Every deployment's latest `patients`, retired ones included |
+| Every 9 s, a patient receives care | 9 s | 1 day ÷ the 7-day average of new encounters per day, summed across deployments |
+| Every 11 s, a home health visit | 11 s | The same, for the busiest encounter class (`care_encounters_by_type`) |
+| Facilities · users | 3,456 · 20,329 | Every deployment's latest `facilities` and `users` |
+| People in regions served | 19.3 crore | Projected 2026 population of the states with a state-wide Care deployment (`coverage.json` in the dashboard repo, copied into `pace.js`) |
+
+(Examples are from 1 Dec 2026; they matched the dashboard exactly.) Numbers follow the system's locale, as the dashboard does: 18,90,380 and crore with Indian grouping, 1,890,380 and million otherwise. The bottom-right corner says the count is a live estimate and shows when the data was last counted, as an ISO 8601 timestamp (`generated_at` in `index.json`), next to a small LED that beats with the heart.
+
+The macOS app downloads [`data/index.json`](https://metrics.ohc.network/data/index.json) and each live deployment's `data/<id>/history.json` (now, then hourly, revalidating with ETags), trims the histories to the last 16 days and the series the page uses, caches the result for offline starts, and hands it to the page. Served over http(s) outside the app, the page fetches the same files itself. To feed it by hand, call `careWallpaper.metrics({ index, histories })`, or hide the readout with `metrics=0`.
+
+Rendering stops while a display is asleep or its desktop is completely covered, for example by a full-screen app. When *Reduce motion* is on in Accessibility settings, the ripples and the ECG trace are turned off and the beat is softened.
+
+## Using the scene elsewhere
+
+Serve `web/` (for example `python3 -m http.server --directory web`) and open it in a browser, or point any web-wallpaper app at it. Opened straight from disk, it runs without the metrics. URL parameters override the defaults:
+
+```
+index.html?bpm=64&theme=light&density=3&ecg=0&reassemble=0
+```
+
+`bpm` (default 46), `ecg`, `ripple`, `ambient`, `cursor`, `metrics`, `theme` (`system`/`dark`/`light`), `density` (`5`/`3`), `fps`, `size` (scale of the mark and grid), `reassemble` (seconds between the mark breaking apart and snapping back together; `0` = never).
+
+## Matching still image
+
+The lock screen and Mission Control show the system wallpaper, not this app. To make them match, export a frame and set it as your desktop picture in System Settings:
+
+```bash
+"build/Care Live Wallpaper.app/Contents/MacOS/CareLiveWallpaper" --snapshot 6 ~/Desktop/care-wallpaper.png
+```
+
+It renders for 6 seconds, saves the frame at your display's full resolution, and quits.
+
+While editing the scene, `--web <dir>` loads the page from a working copy instead of the copy bundled in the app.
+
+## License
+
+The code is under the [MIT License](LICENSE). Figtree, in `web/fonts`, is under the SIL Open Font License 1.1 (`web/fonts/Figtree-OFL.txt`). The Care name and pixel mark are Open Healthcare Network's brand ([ohcnetwork/branding](https://github.com/ohcnetwork/branding)) and are not covered by the MIT License.
