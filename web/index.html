@@ -50,7 +50,8 @@
   }
   .count span { display: inline-block; }
   .count .roll { animation: roll 0.6s cubic-bezier(0.2, 0.7, 0.2, 1), lit 2s ease-out; }
-  @keyframes roll { from { transform: translateY(0.42em); opacity: 0; filter: blur(3px); } }
+  /* no blur filter here: as it eases out to nothing, WebKit clips the digit's glow to a visible box */
+  @keyframes roll { from { transform: translateY(0.42em); opacity: 0; } }
   @keyframes lit { from { color: var(--lit); text-shadow: 0 0 0.55em var(--flare), 0 0 0.14em var(--flare); } }
   /* the dashboard's other highlights, small and still */
   .stats {
