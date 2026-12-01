@@ -23,7 +23,8 @@
   :root {
     --lab: rgba(109, 191, 134, 0.78); --num: #d9f6e2; --stat: rgba(208, 240, 218, 0.9); --cap: rgba(132, 186, 152, 0.7);
     --glow: rgba(109, 191, 134, 0.42); --flare: rgba(170, 240, 195, 0.95); --lit: #f4fff7; --stamp: rgba(150, 196, 166, 0.6);
-    --u: 40px; /* one cell of the mark, in CSS px: everything below scales with it */
+    --u: 40px;  /* one cell of the mark (in CSS px) times the text size: the readout scales with it */
+    --tx: 1;    /* the text size setting on its own, for the few sizes given in px */
   }
   html.light {
     --lab: rgba(45, 114, 63, 0.82); --num: #133d26; --stat: rgba(19, 61, 38, 0.88); --cap: rgba(40, 84, 56, 0.72);
@@ -37,7 +38,7 @@
   }
   .label {
     display: flex; align-items: center; gap: 0.9em; padding-left: 0.22em;
-    font-size: max(10.5px, calc(var(--u) * 0.26)); font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; white-space: nowrap;
+    font-size: max(calc(10.5px * var(--tx)), calc(var(--u) * 0.26)); font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; white-space: nowrap;
     color: var(--lab); transition: color 0.6s;
   }
   .label::before, .label::after { content: ''; width: 0.45em; height: 0.45em; border-radius: 0.1em; background: currentColor; opacity: 0.75; }
@@ -72,15 +73,15 @@
   .sv .lead { margin-right: 0.32em; }
   .sv .unit { margin-left: 0.22em; }
   .sc {
-    font-size: max(9.5px, calc(var(--u) * 0.2)); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+    font-size: max(calc(9.5px * var(--tx)), calc(var(--u) * 0.2)); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
     white-space: nowrap; color: var(--cap); transition: color 0.6s;
   }
   .updated {
-    right: 22px; bottom: 18px; display: flex; align-items: center; gap: 8px;
-    font-size: 10.5px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--stamp);
+    right: calc(22px * var(--tx)); bottom: calc(18px * var(--tx)); display: flex; align-items: center; gap: calc(8px * var(--tx));
+    font-size: calc(10.5px * var(--tx)); font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--stamp);
   }
   .updated time { text-transform: none; letter-spacing: 0.03em; font-weight: 500; font-variant-numeric: tabular-nums; }
-  .updated .led { width: 6px; height: 6px; border-radius: 1.5px; background: #6dbf86; box-shadow: 0 0 6px rgba(109, 191, 134, 0.8); }
+  .updated .led { width: calc(6px * var(--tx)); height: calc(6px * var(--tx)); border-radius: calc(1.5px * var(--tx)); background: #6dbf86; box-shadow: 0 0 6px rgba(109, 191, 134, 0.8); }
   @media (prefers-reduced-motion: reduce) {
     .count .roll { animation: none; }
     .stat { transform: none; }
@@ -117,6 +118,7 @@ const cfg = {
   theme: 'system',  // system | dark | light
   fps: 60,
   size: 1,          // logo / grid scale
+  text: 1,          // size of the metrics text, relative to the mark (the TV app uses more)
   density: 5,       // grid pixels per mark pixel: 5 = fine, 3 = classic chunky
   reassemble: 240,  // seconds between "scatter & click back together" moments (0 = never)
   metrics: true,    // live count of patient care on Care under the mark (needs data from the host app)
@@ -215,8 +217,12 @@ float sdMarkSilhouette(vec2 p) { // mark cells from the mark's centre, y down
   d = smin(d, sdRoundBox(p, vec2( 0.0,  1.25), vec2(0.5, 0.75), r), k);  // the point
   return d;
 }
-// Soft ring at scale s (1 = the mark's own outline), width w in mark cells.
+// Soft ring at scale s (1 = the mark's own outline), width w in mark cells. The outline always lies
+// between 1.0 s and 2.69 s from the centre, so cells well outside that band skip the shape entirely
+// (they'd get under exp(-9) anyway): most of the grid, for most rings.
 float markRing(vec2 q, float s, float w) {
+  float r = length(q);
+  if (r > 2.75 * s + 3.0 * w || r < 0.7 * s - 3.0 * w) return 0.0;
   float dist = s * sdMarkSilhouette(q / s);
   return exp(-dist * dist / (w * w));
 }
@@ -290,11 +296,11 @@ void main() {
   float rip = 0.0;
   for (int k = 0; k < 3; k++) {
     float age = uBeatAge + float(k) * uPeriod;
-    rip += markRing(qm, (RING0 + age * uRipSpeed) / 7.5, 0.63) * exp(-max(age - lead, 0.0) * 1.15);
+    float amp = exp(-max(age - lead, 0.0) * 1.15);
+    if (amp > 0.004) rip += amp * markRing(qm, (RING0 + age * uRipSpeed) / 7.5, 0.63); // faded rings are skipped
     float a2 = age - uDub;
-    if (a2 > 0.0) {
-      rip += 0.3 * markRing(qm, (RING0 + a2 * uRipSpeed) / 7.5, 0.5) * exp(-max(a2 - lead, 0.0) * 1.4);
-    }
+    float amp2 = 0.3 * exp(-max(a2 - lead, 0.0) * 1.4);
+    if (a2 > 0.0 && amp2 > 0.004) rip += amp2 * markRing(qm, (RING0 + a2 * uRipSpeed) / 7.5, 0.5);
   }
   float sn = 0.0;
   if (uSnapT >= 0.0 && uSnapT < 4.0) {
@@ -358,75 +364,76 @@ void main() {
   o = s;
 }`;
 
-// Pass 4 — full resolution: background, pixel grid, bloom, the Care mark.
+// Screen passes share a cheap, even dither (interleaved gradient noise).
+const DITHER = `float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }`;
+
+// Pass 0 — once per layout, at quarter resolution: everything that depends only on where the
+// mark sits on screen. r, g = background gradients (dark, light), b = the halo's shape, a = vignette.
+const FS_STATIC = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2  uRes, uSize, uLogoC;
+uniform float uL;
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y) * (uRes / uSize);
+  float rv = length((p - uLogoC) / max(uRes.x, uRes.y));
+  float lr = length((p - uLogoC) / (uL * 3.3));
+  vec2 vq = (p / uRes - 0.5) * vec2(uRes.x / uRes.y, 1.0);
+  o = vec4(smoothstep(0.0, 0.8, rv), smoothstep(0.0, 0.85, rv), exp(-lr * lr * 1.5), smoothstep(0.35, 1.05, length(vq)));
+}`;
+
+// Pass 4 — full resolution: background, pixel grid, bloom, halo. Kept to a few texture reads per
+// pixel, so it runs on TV-class GPUs too (a 2025 Samsung TV's Mali-G52 at 1920x1080).
 const FS_MAIN = `#version 300 es
 precision highp float;
 precision highp int;
 out vec4 o;
-uniform vec2  uRes;
-uniform float uDpr, uG, uL, uScale, uPulse, uTheme, uTime, uFade, uShine;
-uniform vec2  uOrigin, uN, uLogoTL;
-uniform sampler2D uCells, uGlow;
-// Each mark cell is two boxes: one stretched sideways into horizontal neighbours,
-// one stretched vertically, so same-colour neighbours fuse without AA seams.
-uniform vec4  uCellR[18];   // rect x0,y0,x1,y1 in logo-cell units (offset + extension applied)
-uniform vec4  uCellRad[18]; // corner radii TL,TR,BR,BL
-uniform vec4  uCellA[18];   // offset.x, offset.y, alpha, kind (0 light, 1 dark)
-
-float hash12(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
+uniform vec2  uRes, uOrigin, uN;
+uniform float uG, uPulse, uTheme, uTime, uFade;
+uniform sampler2D uCells, uGlow, uStatic, uShape;
+${DITHER}
 vec3 ramp4(float e, vec3 a, vec3 b, vec3 c, vec3 d) {
   e = clamp(e, 0.0, 1.0);
   if (e < 0.33) return mix(a, b, e / 0.33);
   if (e < 0.66) return mix(b, c, (e - 0.33) / 0.33);
   return mix(c, d, (e - 0.66) / 0.34);
 }
-const vec3 LIGHT_A = vec3(0.427, 0.749, 0.525); // #6dbf86
-const vec3 LIGHT_B = vec3(0.286, 0.616, 0.396); // #499d65
-const vec3 DARK_A  = vec3(0.286, 0.557, 0.349); // #498e59
-const vec3 DARK_B  = vec3(0.035, 0.227, 0.071); // #093a12
-const float MARKX[9] = float[](1.0, 3.0, 0.0, 4.0, 2.0, 1.0, 2.0, 3.0, 2.0);
-const float MARKY[9] = float[](0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0);
+vec3 darkCell(float e, float hl, vec3 bgD) {
+  vec3 c = ramp4(e, bgD + vec3(0.020, 0.034, 0.026), vec3(0.090, 0.285, 0.160), vec3(0.220, 0.560, 0.345), vec3(0.600, 0.890, 0.700));
+  return mix(c, vec3(0.88, 1.0, 0.93), hl * 0.85);
+}
+vec3 lightCell(float e, float hl, vec3 bgL) {
+  vec3 c = ramp4(e, bgL - vec3(0.034, 0.024, 0.031), vec3(0.730, 0.860, 0.775), vec3(0.420, 0.700, 0.520), vec3(0.176, 0.447, 0.247));
+  return mix(c, vec3(0.035, 0.290, 0.110), hl * 0.85);
+}
 
 void main() {
-  vec2 resCss = uRes / uDpr;
-  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uDpr;
-  vec2 lc = uLogoTL + vec2(2.5, 2.0) * uL;
+  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y); // device pixels, y down
+  vec4 st = texture(uStatic, gl_FragCoord.xy / uRes);
 
-  // background
-  float rv = length((p - lc) / max(resCss.x, resCss.y));
-  vec3 bgD = mix(vec3(0.040, 0.098, 0.062), vec3(0.009, 0.020, 0.014), smoothstep(0.0, 0.8, rv));
-  vec3 bgL = mix(vec3(0.976, 0.988, 0.980), vec3(0.880, 0.918, 0.895), smoothstep(0.0, 0.85, rv));
+  // background (only the active theme is worked out, except while the theme cross-fades)
+  vec3 bgD = vec3(0.0), bgL = vec3(0.0);
+  if (uTheme < 0.999) bgD = mix(vec3(0.040, 0.098, 0.062), vec3(0.009, 0.020, 0.014), st.r);
+  if (uTheme > 0.001) bgL = mix(vec3(0.976, 0.988, 0.980), vec3(0.880, 0.918, 0.895), st.g);
   vec3 bg = mix(bgD, bgL, uTheme);
 
-  // pixel grid
+  // pixel grid: which cell this pixel is in, and where inside it
   vec2 gp = (p - uOrigin) / uG;
-  ivec2 ic = clamp(ivec2(floor(gp)), ivec2(0), ivec2(uN) - 1);
-  vec4 cv = texelFetch(uCells, ic, 0);
+  ivec2 pr = ivec2(p - uOrigin), gi = ivec2(int(uG));
+  ivec2 ci = pr / gi;
+  vec4 cv = texelFetch(uCells, clamp(ci, ivec2(0), ivec2(uN) - 1), 0);
   vec2 tuv = gp / uN;
   vec4 s1 = texture(uCells, tuv);
   vec4 s2 = texture(uGlow, tuv);
-
-  // Cell square measured in device pixels with an even gap, so every straight
-  // edge falls exactly between two physical pixels: no half-lit edge pixels.
-  vec2 f = (fract(gp) - 0.5) * uG;
-  float gap = max(2.0, 2.0 * floor(uG * 0.085 + 0.5));
-  float hs = (uG - gap) * 0.5, rad = floor(hs * 0.34 + 0.5);
-  vec2 q = abs(f) - hs + rad;
-  float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
-  float cellA = clamp(0.5 - sd, 0.0, 1.0);
+  // coverage of the rounded cell square at this pixel (worked out once per layout: see layout())
+  float cellA = texelFetch(uShape, pr - ci * gi, 0).r;
 
   float e = cv.r, hl = cv.g;
-  vec3 dBase = bgD + vec3(0.020, 0.034, 0.026);
-  vec3 dCol = ramp4(e, dBase, vec3(0.090, 0.285, 0.160), vec3(0.220, 0.560, 0.345), vec3(0.600, 0.890, 0.700));
-  dCol = mix(dCol, vec3(0.88, 1.0, 0.93), hl * 0.85);
-  vec3 lBase = bgL - vec3(0.034, 0.024, 0.031);
-  vec3 lCol = ramp4(e, lBase, vec3(0.730, 0.860, 0.775), vec3(0.420, 0.700, 0.520), vec3(0.176, 0.447, 0.247));
-  lCol = mix(lCol, vec3(0.035, 0.290, 0.110), hl * 0.85);
-  vec3 col = mix(bg, mix(dCol, lCol, uTheme), cellA * uFade);
+  vec3 cellCol;
+  if (uTheme < 0.001) cellCol = darkCell(e, hl, bgD);
+  else if (uTheme > 0.999) cellCol = lightCell(e, hl, bgL);
+  else cellCol = mix(darkCell(e, hl, bgD), lightCell(e, hl, bgL), uTheme);
+  vec3 col = mix(bg, cellCol, cellA * uFade);
 
   // bloom
   float gE = s1.r * 0.04 + s2.r * 0.42;
@@ -435,55 +442,80 @@ void main() {
   col = mix(col, vec3(0.43, 0.75, 0.53), clamp(gE * 0.3 + gH * 0.25, 0.0, 1.0) * uTheme * uFade);
 
   // halo behind the mark, breathing with the beat
-  float lr = length((p - lc) / (uL * 3.3));
-  float halo = exp(-lr * lr * 1.5);
-  col += vec3(0.09, 0.40, 0.21) * halo * (0.26 + 0.28 * uPulse) * (1.0 - uTheme) * uFade;
-  col = mix(col, vec3(0.83, 0.93, 0.86), halo * (0.35 + 0.2 * uPulse) * uTheme * uFade);
-
-  // the Care mark
-  vec2 lp = (p - lc) / (uL * uScale) + vec2(2.5, 2.0);
-  if (all(lessThan(abs(lp - vec2(2.5, 2.0)), vec2(14.0)))) {
-    float aa = 1.0 / (uL * uScale * uDpr);
-    float uni = 1e5, cov = 0.0;
-    vec2 gs = vec2(2.14, 1.125), ge = vec2(2.91, 3.96);
-    for (int i = 0; i < 18; i++) {
-      vec4 R = uCellR[i], rr = uCellRad[i], A = uCellA[i];
-      if (A.z <= 0.001) continue;
-      vec2 cc = (R.xy + R.zw) * 0.5, hb = (R.zw - R.xy) * 0.5;
-      vec2 d = lp - cc;
-      float r = d.x > 0.0 ? (d.y > 0.0 ? rr.z : rr.y) : (d.y > 0.0 ? rr.w : rr.x);
-      vec2 qq = abs(d) - hb + r;
-      float sdc = length(max(qq, 0.0)) + min(max(qq.x, qq.y), 0.0) - r;
-      float a = (1.0 - smoothstep(-0.5 * aa, 0.5 * aa, sdc)) * A.z;
-      uni = min(uni, sdc);
-      if (a <= 0.0) continue;
-      vec3 c;
-      if (A.w < 0.5) {
-        vec2 uv = lp - vec2(MARKX[i / 2], MARKY[i / 2]) - A.xy;
-        c = mix(LIGHT_A, LIGHT_B, clamp((uv.x + uv.y) * 0.5, 0.0, 1.0));
-      } else {
-        vec2 qd = lp - A.xy - gs;
-        vec2 gd = ge - gs;
-        float gt = clamp(dot(qd, gd) / dot(gd, gd), 0.0, 1.0);
-        c = mix(DARK_A, DARK_B, gt);
-        c = mix(c, c * 1.3 + vec3(0.008, 0.03, 0.014), (1.0 - uTheme) * smoothstep(0.25, 1.0, gt)); // keep the deep end legible on dark
-      }
-      col = mix(col, c, a);
-      cov = max(cov, a);
-    }
-    float rim = smoothstep(-0.07, 0.0, uni) * step(uni, 0.0);
-    col += vec3(0.55, 1.0, 0.72) * rim * cov * 0.07 * (1.0 - uTheme);
-    col *= 1.0 + 0.10 * uPulse * cov * (1.0 - uTheme);
-    float band = exp(-pow((dot(lp, vec2(0.83, 0.55)) - uShine) / 0.42, 2.0));
-    col += vec3(1.0) * band * cov * mix(0.13, 0.18, uTheme);
-  }
+  col += vec3(0.09, 0.40, 0.21) * st.b * (0.26 + 0.28 * uPulse) * (1.0 - uTheme) * uFade;
+  col = mix(col, vec3(0.83, 0.93, 0.86), st.b * (0.35 + 0.2 * uPulse) * uTheme * uFade);
 
   // vignette + dither
-  vec2 vq = (p / resCss - 0.5) * vec2(resCss.x / resCss.y, 1.0);
-  float vg = smoothstep(0.35, 1.05, length(vq));
-  col *= 1.0 - vg * mix(0.45, 0.07, uTheme);
-  col += (hash12(gl_FragCoord.xy + fract(uTime) * 97.0) - 0.5) / 255.0;
+  col *= 1.0 - st.a * mix(0.45, 0.07, uTheme);
+  col += (ign(gl_FragCoord.xy + floor(fract(uTime) * 97.0) * vec2(5.588, 3.142)) - 0.5) / 255.0;
   o = vec4(col, 1.0);
+}`;
+
+// Pass 5 — the Care mark, drawn only inside a scissor box around its visible cells and blended
+// over pass 4. Over a scene colour D the mark works out to D * keep + add, so it outputs
+// (add, keep) for the blend (ONE, SRC_ALPHA).
+const FS_MARK = `#version 300 es
+precision highp float;
+precision highp int;
+out vec4 o;
+uniform vec2  uRes, uLogoTL;
+uniform float uL, uScale, uPulse, uTheme, uShine;
+// Each mark cell is two boxes: one stretched sideways into horizontal neighbours,
+// one stretched vertically, so same-colour neighbours fuse without AA seams.
+uniform vec4  uCellR[18];   // rect x0,y0,x1,y1 in logo-cell units (offset + extension applied)
+uniform vec4  uCellRad[18]; // corner radii TL,TR,BR,BL
+uniform vec4  uCellA[18];   // offset.x, offset.y, alpha, kind (0 light, 1 dark)
+${DITHER}
+const vec3 LIGHT_A = vec3(0.427, 0.749, 0.525); // #6dbf86
+const vec3 LIGHT_B = vec3(0.286, 0.616, 0.396); // #499d65
+const vec3 DARK_A  = vec3(0.286, 0.557, 0.349); // #498e59
+const vec3 DARK_B  = vec3(0.035, 0.227, 0.071); // #093a12
+const float MARKX[9] = float[](1.0, 3.0, 0.0, 4.0, 2.0, 1.0, 2.0, 3.0, 2.0);
+const float MARKY[9] = float[](0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0);
+
+void main() {
+  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec2 lc = uLogoTL + vec2(2.5, 2.0) * uL;
+  vec2 lp = (p - lc) / (uL * uScale) + vec2(2.5, 2.0);
+  float aa = 1.0 / (uL * uScale);
+  vec3 add = vec3(0.0);
+  float keep = 1.0, uni = 1e5, cov = 0.0;
+  vec2 gs = vec2(2.14, 1.125), ge = vec2(2.91, 3.96);
+  for (int i = 0; i < 18; i++) {
+    vec4 R = uCellR[i], rr = uCellRad[i], A = uCellA[i];
+    if (A.z <= 0.001) continue;
+    vec2 cc = (R.xy + R.zw) * 0.5, hb = (R.zw - R.xy) * 0.5;
+    vec2 d = lp - cc;
+    float r = d.x > 0.0 ? (d.y > 0.0 ? rr.z : rr.y) : (d.y > 0.0 ? rr.w : rr.x);
+    vec2 qq = abs(d) - hb + r;
+    float sdc = length(max(qq, 0.0)) + min(max(qq.x, qq.y), 0.0) - r;
+    float a = (1.0 - smoothstep(-0.5 * aa, 0.5 * aa, sdc)) * A.z;
+    uni = min(uni, sdc);
+    if (a <= 0.0) continue;
+    vec3 c;
+    if (A.w < 0.5) {
+      vec2 uv = lp - vec2(MARKX[i / 2], MARKY[i / 2]) - A.xy;
+      c = mix(LIGHT_A, LIGHT_B, clamp((uv.x + uv.y) * 0.5, 0.0, 1.0));
+    } else {
+      vec2 qd = lp - A.xy - gs;
+      vec2 gd = ge - gs;
+      float gt = clamp(dot(qd, gd) / dot(gd, gd), 0.0, 1.0);
+      c = mix(DARK_A, DARK_B, gt);
+      c = mix(c, c * 1.3 + vec3(0.008, 0.03, 0.014), (1.0 - uTheme) * smoothstep(0.25, 1.0, gt)); // keep the deep end legible on dark
+    }
+    add = mix(add, c, a); // col = mix(col, c, a)
+    keep *= 1.0 - a;
+    cov = max(cov, a);
+  }
+  float rim = smoothstep(-0.07, 0.0, uni) * step(uni, 0.0);
+  add += vec3(0.55, 1.0, 0.72) * rim * cov * 0.07 * (1.0 - uTheme);
+  float m = 1.0 + 0.10 * uPulse * cov * (1.0 - uTheme);
+  add *= m;
+  keep *= m;
+  float band = exp(-pow((dot(lp, vec2(0.83, 0.55)) - uShine) / 0.42, 2.0));
+  add += vec3(1.0) * band * cov * mix(0.13, 0.18, uTheme);
+  add += (ign(gl_FragCoord.xy + 17.0) - 0.5) / 255.0 * (1.0 - keep);
+  o = vec4(max(add, 0.0), keep);
 }`;
 
 function compile(type, src) {
@@ -509,7 +541,16 @@ function program(fs) {
 }
 const progCells = program(FS_CELLS);
 const progBlur = program(FS_BLUR);
+const progStatic = program(FS_STATIC);
+// The screen pass, three ways. Once the intro has faded in and the theme has settled, a copy with
+// the theme and fade fixed lets the compiler drop the other theme's maths: about 15% faster on a
+// TV's GPU. The general one covers the intro and theme cross-fades.
+const settledMain = theme => program(FS_MAIN.replace('uniform float uG, uPulse, uTheme, uTime, uFade;',
+  `uniform float uG, uPulse, uTime;\nconst float uTheme = ${theme}, uFade = 1.0;`));
 const progMain = program(FS_MAIN);
+const progMainDark = settledMain('0.0');
+const progMainLight = settledMain('1.0');
+const progMark = program(FS_MARK);
 gl.bindVertexArray(gl.createVertexArray());
 
 // ---------------------------------------------------------------------------
@@ -586,9 +627,39 @@ function layout() {
   for (const f of fbos) gl.deleteFramebuffer(f);
   textures.length = fbos.length = 0;
   for (let i = 0; i < 3; i++) {
-    const [t, f] = makeTarget(cols, rows);
+    const [t, f] = makeTarget(cols, rows); // textures[0..2]: cell energy, then its two blur passes
     textures.push(t); fbos.push(f);
   }
+  // textures[3]: coverage of one rounded cell square, per device pixel inside a cell. The square
+  // is measured in device pixels with an even gap, so every straight edge falls exactly between
+  // two physical pixels: no half-lit edge pixels.
+  const shape = new Uint8Array(g * g * 4);
+  const gap = Math.max(2, 2 * Math.floor(g * 0.085 + 0.5));
+  const hs = (g - gap) / 2, rad = Math.floor(hs * 0.34 + 0.5);
+  for (let j = 0; j < g; j++) for (let i = 0; i < g; i++) {
+    const qx = Math.abs(i + 0.5 - g / 2) - hs + rad, qy = Math.abs(j + 0.5 - g / 2) - hs + rad;
+    const sd = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rad;
+    shape[(j * g + i) * 4] = Math.round(Math.min(1, Math.max(0, 0.5 - sd)) * 255);
+  }
+  const shapeTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, shapeTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, g, g, 0, gl.RGBA, gl.UNSIGNED_BYTE, shape);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  textures.push(shapeTex);
+  // textures[4]: the layout-only fields (background gradients, halo, vignette) at quarter resolution
+  const sw = Math.ceil(W / 4), sh = Math.ceil(H / 4);
+  const [st, sf] = makeTarget(sw, sh);
+  textures.push(st); fbos.push(sf);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, sf);
+  gl.viewport(0, 0, sw, sh);
+  gl.useProgram(progStatic.p);
+  gl.uniform2f(progStatic.u.uRes, W, H);
+  gl.uniform2f(progStatic.u.uSize, sw, sh);
+  gl.uniform2f(progStatic.u.uLogoC, left + 2.5 * Lc, top + 2 * Lc);
+  gl.uniform1f(progStatic.u.uL, Lc);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   if (typeof layoutReadout === 'function') layoutReadout();
 }
 
@@ -674,7 +745,9 @@ function snapTime(time) {
 }
 
 const bufR = new Float32Array(72), bufRad = new Float32Array(72), bufA = new Float32Array(72);
+const markBox = new Float32Array(4); // bounds of every visible mark box, in logo-cell units
 function fillCells(asm) {
+  markBox.set([1e5, 1e5, -1e5, -1e5]);
   CELLS.forEach((c, i) => {
     const s = asm ? asm[i] : { ox: 0, oy: 0, a: 1, p: 1 };
     const k = smooth(0.86, 1.0, s.p);
@@ -685,6 +758,13 @@ function fillCells(asm) {
     bufR.set([x0, y0 - e[1], x0 + 1, y0 + 1 + e[3]], i * 8 + 4);   // vertical box
     bufRad.set(rad, i * 8); bufRad.set(rad, i * 8 + 4);
     bufA.set([s.ox, s.oy, s.a, c.kind, s.ox, s.oy, s.a, c.kind], i * 8);
+    if (s.a > 0.001) {
+      const m = 0.1; // room for the anti-aliased edge
+      markBox[0] = Math.min(markBox[0], x0 - e[0] - m);
+      markBox[1] = Math.min(markBox[1], y0 - e[1] - m);
+      markBox[2] = Math.max(markBox[2], x0 + 1 + e[2] + m);
+      markBox[3] = Math.max(markBox[3], y0 + 1 + e[3] + m);
+    }
   });
 }
 
@@ -825,7 +905,9 @@ function fillSparks() {
 function layoutReadout() {
   if (!L.g) return;
   const unit = L.Lc / L.dpr; // one mark cell in CSS px
-  document.documentElement.style.setProperty('--u', unit.toFixed(2) + 'px');
+  const tx = Math.max(0.5, Math.min(3, cfg.text || 1));
+  document.documentElement.style.setProperty('--u', (unit * tx).toFixed(2) + 'px');
+  document.documentElement.style.setProperty('--tx', tx.toFixed(3));
   const cx = (L.left + 2.5 * L.Lc) / L.dpr;
   const top = (L.top + 4 * L.Lc) / L.dpr + unit * 0.7;
   Object.assign(readout.style, { left: cx + 'px', top: top + 'px' });
@@ -950,36 +1032,68 @@ function draw(dt) {
   gl.uniform2i(u.uDir, 0, 1);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-  // pass 4: screen
+  // pass 4: screen (all lengths are device pixels)
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, canvas.width, canvas.height);
-  gl.useProgram(progMain.p);
-  u = progMain.u;
+  const fade = smooth(0, 1.4, t);
+  const pm = fade < 1 ? progMain : theme < 0.001 ? progMainDark : theme > 0.999 ? progMainLight : progMain;
+  gl.useProgram(pm.p);
+  u = pm.u;
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, textures[0]);
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, textures[2]);
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, textures[4]);
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, textures[3]);
+  gl.activeTexture(gl.TEXTURE0);
   gl.uniform1i(u.uCells, 0);
   gl.uniform1i(u.uGlow, 1);
+  gl.uniform1i(u.uStatic, 2);
+  gl.uniform1i(u.uShape, 3);
   gl.uniform2f(u.uRes, canvas.width, canvas.height);
-  gl.uniform1f(u.uDpr, 1); // lengths below are already device pixels
   gl.uniform1f(u.uG, L.g);
-  gl.uniform1f(u.uL, L.Lc);
-  gl.uniform1f(u.uScale, 1 + 0.022 * pulse);
   gl.uniform1f(u.uPulse, pulse);
-  gl.uniform1f(u.uTheme, theme);
+  if (pm === progMain) {
+    gl.uniform1f(u.uTheme, theme);
+    gl.uniform1f(u.uFade, fade);
+  }
   gl.uniform1f(u.uTime, tw);
-  gl.uniform1f(u.uFade, smooth(0, 1.4, t));
-  gl.uniform1f(u.uShine, shine);
-  tickReadout(dt, pulse);
   gl.uniform2f(u.uOrigin, L.ox, L.oy);
   gl.uniform2f(u.uN, L.cols, L.rows);
-  gl.uniform2f(u.uLogoTL, L.left, L.top);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  tickReadout(dt, pulse);
+
+  // pass 5: the mark, inside a scissor box around its visible cells
   fillCells(assembly(t));
+  if (markBox[2] <= markBox[0]) return; // nothing visible
+  const scale = 1 + 0.022 * pulse, s = L.Lc * scale;
+  const cx = L.left + 2.5 * L.Lc, cy = L.top + 2 * L.Lc;
+  const x0 = Math.max(0, Math.floor(cx + (markBox[0] - 2.5) * s) - 1);
+  const x1 = Math.min(canvas.width, Math.ceil(cx + (markBox[2] - 2.5) * s) + 1);
+  const y0 = Math.max(0, Math.floor(cy + (markBox[1] - 2) * s) - 1);
+  const y1 = Math.min(canvas.height, Math.ceil(cy + (markBox[3] - 2) * s) + 1);
+  if (x1 <= x0 || y1 <= y0) return;
+  gl.useProgram(progMark.p);
+  u = progMark.u;
+  gl.uniform2f(u.uRes, canvas.width, canvas.height);
+  gl.uniform2f(u.uLogoTL, L.left, L.top);
+  gl.uniform1f(u.uL, L.Lc);
+  gl.uniform1f(u.uScale, scale);
+  gl.uniform1f(u.uPulse, pulse);
+  gl.uniform1f(u.uTheme, theme);
+  gl.uniform1f(u.uShine, shine);
   gl.uniform4fv(u.uCellR, bufR);
   gl.uniform4fv(u.uCellRad, bufRad);
   gl.uniform4fv(u.uCellA, bufA);
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(x0, canvas.height - y1, x1 - x0, y1 - y0);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.SRC_ALPHA); // scene * keep + add
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.disable(gl.BLEND);
+  gl.disable(gl.SCISSOR_TEST);
 }
 
 let raf = 0, lastDraw = 0;
@@ -1005,7 +1119,7 @@ document.addEventListener('pointerleave', () => api.mouse(-1e4, -1e4));
 // Public API used by the macOS host app (and handy from the console).
 const api = window.careWallpaper = {
   set(o) {
-    const relayout = ['density', 'size', 'metrics'].some(k => k in o && o[k] !== cfg[k]);
+    const relayout = ['density', 'size', 'metrics', 'text'].some(k => k in o && o[k] !== cfg[k]);
     Object.assign(cfg, o);
     if (relayout) layout();
     syncDocTheme();
@@ -1030,9 +1144,16 @@ const api = window.careWallpaper = {
   get config() { return { ...cfg }; },
 };
 
-// Opened outside the macOS app (served over http/https): fetch the numbers directly, hourly.
-if (!window.__careConfig && /^https?:$/.test(location.protocol) && Pace) {
-  const refresh = () => cfg.metrics && Pace.load().then(api.metrics, e => console.warn('metrics:', e));
+// Without the macOS app to feed it (which always sets window.__careMetrics), the page fetches the
+// numbers itself, now and then hourly: when served over http(s), or packaged as a Samsung TV app.
+// The last good data is kept, so the count shows straight away on the next start, even offline.
+if (!('__careMetrics' in window) && Pace && (/^https?:$/.test(location.protocol) || 'tizen' in window)) {
+  const KEY = 'care.metrics';
+  try { const cached = JSON.parse(localStorage.getItem(KEY)); if (cached) api.metrics(cached); } catch (e) { /* none yet */ }
+  const refresh = () => cfg.metrics && Pace.load().then(m => {
+    api.metrics(m);
+    try { localStorage.setItem(KEY, JSON.stringify(m)); } catch (e) { /* storage full or blocked */ }
+  }, e => console.warn('metrics:', e));
   refresh();
   setInterval(refresh, 3600e3);
 }
