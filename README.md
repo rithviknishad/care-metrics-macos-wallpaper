@@ -6,6 +6,18 @@ An animated macOS desktop built from the Care pixel mark: the heart-plus beats o
 - **`web/pace.js`**: the live estimate behind the count, ported from the dashboard (`src/lib/pace.ts` in `ohcnetwork/care_metrics`).
 - **`macos/`**: a small AppKit host that shows the page behind the desktop icons on every display, with a menu bar item.
 
+## Install
+
+Download the latest `Care-Live-Wallpaper-v….zip` from [Releases](https://github.com/rithviknishad/care-metrics-macos-wallpaper/releases/latest), open it, and drag **Care Live Wallpaper** into Applications. It needs macOS 14 or later, on Apple silicon or Intel.
+
+Releases aren't notarized by Apple yet, so macOS blocks the app the first time you open it: go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+
+Each release lists the zip's SHA-256 and carries a build-provenance attestation, so you can check it was built by this repository's workflow from that tag:
+
+```bash
+gh attestation verify Care-Live-Wallpaper-v1.0.0.zip -R rithviknishad/care-metrics-macos-wallpaper
+```
+
 ## Build and run
 
 Needs macOS 14 or later and the Xcode Command Line Tools (`xcode-select --install`).
@@ -87,6 +99,39 @@ The lock screen and Mission Control show the system wallpaper, not this app. To 
 It renders for 6 seconds, saves the frame at your display's full resolution, and quits.
 
 While editing the scene, `--web <dir>` loads the page from a working copy instead of the copy bundled in the app.
+
+## Releasing
+
+Every push to `main` and every pull request builds the app on GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)), and the zip is attached to the run for 30 days. To publish a release, push a version tag:
+
+```bash
+git tag v1.0.1
+```
+
+```bash
+git push origin v1.0.1
+```
+
+The workflow then:
+
+1. Builds a universal app stamped with that version.
+2. Zips it and attests its build provenance.
+3. Publishes a GitHub Release with the zip, its SHA-256, install notes, and the changes since the last release.
+
+A tag with a suffix, such as `v1.1.0-beta.1`, becomes a pre-release.
+
+To sign releases with a Developer ID and have Apple notarize them, add these repository secrets. That removes the Open Anyway step. All six are needed; until then, builds are ad-hoc signed.
+
+| Secret | What it holds |
+| --- | --- |
+| `MACOS_CERTIFICATE` | Developer ID Application certificate and private key, as a base64-encoded `.p12` |
+| `MACOS_CERTIFICATE_PASSWORD` | The `.p12`'s password |
+| `MACOS_SIGNING_IDENTITY` | For example `Developer ID Application: Your Name (TEAMID)` |
+| `NOTARY_API_KEY` | An App Store Connect API key, as a base64-encoded `.p8` |
+| `NOTARY_KEY_ID` | That key's ID |
+| `NOTARY_ISSUER` | The issuer ID shown with it |
+
+`build.sh` takes the same settings locally: `VERSION`, `BUILD_NUMBER`, `SIGN_IDENTITY` and `REQUIRE_UNIVERSAL` (see the top of the script).
 
 ## License
 

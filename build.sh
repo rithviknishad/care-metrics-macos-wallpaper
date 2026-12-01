@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 # Builds "Care Live Wallpaper.app" into ./build (needs the Xcode Command Line Tools).
+#
+# Optional environment:
+#   VERSION            version shown in Finder and About, e.g. 1.2.0 (default: Info.plist's)
+#   BUILD_NUMBER       CFBundleVersion, e.g. the CI run number (default: Info.plist's)
+#   SIGN_IDENTITY      codesign identity, e.g. "Developer ID Application: …" (default: - for ad-hoc).
+#                      A real identity also turns on the hardened runtime and a secure timestamp,
+#                      which notarization needs.
+#   REQUIRE_UNIVERSAL  set to 1 to fail instead of falling back to a native-only binary (releases)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -21,10 +29,17 @@ for arch in arm64 x86_64; do
   fi
 done
 [ ${#bins[@]} -gt 0 ] || { cat "$build"/swiftc-*.log >&2; exit 1; }
+if [ "${REQUIRE_UNIVERSAL:-}" = 1 ] && [ ${#bins[@]} -lt 2 ]; then
+  cat "$build"/swiftc-*.log >&2
+  echo "error: a universal (arm64 + x86_64) build is required" >&2
+  exit 1
+fi
 lipo -create "${bins[@]}" -output "$exe"
 rm -f "${bins[@]}" "$build"/swiftc-*.log
 
 cp "$here/macos/Info.plist" "$app/Contents/Info.plist"
+[ -z "${VERSION:-}" ] || plutil -replace CFBundleShortVersionString -string "$VERSION" "$app/Contents/Info.plist"
+[ -z "${BUILD_NUMBER:-}" ] || plutil -replace CFBundleVersion -string "$BUILD_NUMBER" "$app/Contents/Info.plist"
 cp -R "$here/web" "$app/Contents/Resources/web"
 
 iconset="$build/AppIcon.iconset"
@@ -36,5 +51,11 @@ done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 rm -rf "$iconset"
 
-codesign --force --sign - "$app" >/dev/null
-echo "Built $app ($(lipo -archs "$exe"))"
+identity="${SIGN_IDENTITY:--}"
+if [ "$identity" = "-" ]; then
+  codesign --force --sign - "$app" >/dev/null
+else
+  codesign --force --options runtime --timestamp --sign "$identity" "$app"
+fi
+codesign --verify --strict "$app"
+echo "Built $app ($(lipo -archs "$exe"), version $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"))"
