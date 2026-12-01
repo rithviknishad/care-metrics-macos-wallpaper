@@ -7,6 +7,7 @@ An animated macOS desktop built from the Care pixel mark: the heart-plus beats o
 - **`web/index.html`**: the scene, a self-contained WebGL2 page, so it also works in a browser or in wallpaper apps such as Plash.
 - **`web/pace.js`**: the live estimate behind the count, ported from the dashboard (`src/lib/pace.ts` in `ohcnetwork/care_metrics`).
 - **`macos/`**: a small AppKit host that shows the page behind the desktop icons on every display, with a menu bar item.
+- **`tizen/`**: a Samsung TV (Tizen) app that runs the same scene full screen. See [Samsung TV](#samsung-tv).
 
 | Light mode | Close-up |
 | --- | --- |
@@ -86,6 +87,32 @@ The macOS app downloads [`data/index.json`](https://metrics.ohc.network/data/ind
 
 Rendering stops while a display is asleep or its desktop is completely covered, for example by a full-screen app. When *Reduce motion* is on in Accessibility settings, the ripples and the ECG trace are turned off and the beat is softened.
 
+## Samsung TV
+
+`tizen/` packages the scene as a Samsung TV app. It opens from the TV's Apps list as **Care Live Wallpaper** and runs full screen, with no Mac needed:
+
+- It fetches the Care metrics itself (now, then hourly) and keeps the last numbers for offline starts.
+- It keeps the TV's screen saver off while it's open, and pauses when another app or input is in front.
+- The remote's Back button closes it.
+- It always uses the dark theme, with the metrics text 1.5 times larger so it reads across a room.
+
+On a 2025 Crystal UHD (Tizen 9.0, Mali-G52 GPU) it runs at about 30 fps. TV web apps draw at 1920×1080, and the TV scales that up to 4K. There's no wallpaper or Ambient Mode on Crystal UHD models, so this is an app you leave open.
+
+### One-time setup
+
+1. Install the [Tizen Studio](https://developer.tizen.org/development/tizen-studio/download) CLI into `~/tizen-studio`. Apple silicon Macs also need Rosetta 2, because Tizen Studio is Intel-only. Then add **Samsung Certificate Extension** and **Certificate Manager** from its package manager.
+2. Turn on Developer Mode on the TV: open **Apps**, open **App Settings**, type `1 2 3 4 5` on the remote, switch **Developer mode** on, and enter the Mac's IP address. Then fully restart the TV: hold the remote's power button until it reboots.
+3. Connect: `~/tizen-studio/tools/sdb connect <TV IP address>`. If it can't connect, start the bridge first with `~/tizen-studio/tools/sdb start-server`.
+4. In Certificate Manager, create a **Samsung** › **TV** certificate profile with a distributor certificate for the connected TV. It signs in with a Samsung account.
+
+### Build and install
+
+```bash
+./tizen/build.sh --install <TV IP address>
+```
+
+This builds `build/tizen/CareLiveWallpaper.wgt` from `web/` plus `tizen/` (`config.xml`, `tv.js` and the icon). It signs it with Certificate Manager's active profile, or `CERT_PROFILE`, then installs and opens it. Without `--install` it only builds the package. The certificate covers only the TVs listed in it, so add a TV's ID in Certificate Manager before installing on another TV. Release builds don't include the TV app, because it has to be signed with your own Samsung certificate.
+
 ## Using the scene elsewhere
 
 Serve `web/` (for example `python3 -m http.server --directory web`) and open it in a browser, or point any web-wallpaper app at it. Opened straight from disk, it runs without the metrics. URL parameters override the defaults:
@@ -94,7 +121,7 @@ Serve `web/` (for example `python3 -m http.server --directory web`) and open it 
 index.html?bpm=64&theme=light&density=3&ecg=0&reassemble=0
 ```
 
-`bpm` (default 46), `ecg`, `ripple`, `ambient`, `cursor`, `metrics`, `theme` (`system`/`dark`/`light`), `density` (`5`/`3`), `fps`, `size` (scale of the mark and grid), `reassemble` (seconds between the mark breaking apart and snapping back together; `0` = never).
+`bpm` (default 46), `ecg`, `ripple`, `ambient`, `cursor`, `metrics`, `theme` (`system`/`dark`/`light`), `density` (`5`/`3`), `fps`, `size` (scale of the mark and grid), `text` (size of the metrics text, relative to the mark), `reassemble` (seconds between the mark breaking apart and snapping back together; `0` = never).
 
 ## Matching still image
 
