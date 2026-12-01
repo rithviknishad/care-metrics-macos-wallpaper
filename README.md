@@ -1,10 +1,18 @@
 # Care Live Wallpaper
 
-An animated macOS desktop built from the Care pixel mark: the heart-plus beats over a glowing pixel grid. Each beat sends a ripple out across the grid in the outline of the mark itself (its two lobes, the notch, the stepped rows down to the point) with softened corners, and a pixel ECG trace sweeps through the plus's cross-bar. Small plus signs and Care marks blink in and out across the grid. Below the mark, a running count of patient care recorded on Care ticks up live, with the Care metrics dashboard's other highlights underneath. All numbers come from the public data behind [metrics.ohc.network](https://metrics.ohc.network).
+![Care Live Wallpaper in dark mode: the pixel Care mark glowing at the centre of a green pixel grid, an ECG trace running through it, and below it a running count of patient care recorded with five smaller figures](docs/screenshot-dark.jpg)
+
+An animated macOS desktop built from the Care pixel mark: the heart-plus beats over a glowing pixel grid. Each beat glows through the gaps in the mark, then rolls out across the grid as a ripple in the outline of the mark itself (its two lobes, the notch, the stepped rows down to the point) with softened corners. A pixel ECG trace sweeps through the plus's cross-bar. Small plus signs and Care marks blink in and out across the grid. Below the mark, a running count of patient care recorded on Care ticks up live, with the Care metrics dashboard's other highlights underneath. All numbers come from the public data behind [metrics.ohc.network](https://metrics.ohc.network).
 
 - **`web/index.html`**: the scene, a self-contained WebGL2 page, so it also works in a browser or in wallpaper apps such as Plash.
 - **`web/pace.js`**: the live estimate behind the count, ported from the dashboard (`src/lib/pace.ts` in `ohcnetwork/care_metrics`).
 - **`macos/`**: a small AppKit host that shows the page behind the desktop icons on every display, with a menu bar item.
+
+| Light mode | Close-up |
+| --- | --- |
+| ![The same scene in light mode: a pale green grid with the Care mark in deeper greens, and the last digit of the count glowing as it ticks over](docs/screenshot-light.jpg) | ![Close-up of the Care mark with the grid glowing through its gaps, the "Patient care recorded" count, and the row of smaller figures: patients registered, how often a patient receives care, how often a home health visit is recorded, facilities and users, and people in regions served](docs/closeup.jpg) |
+
+<sub>Captured on a 6K display on 1 Dec 2026. The numbers are live, so yours will differ.</sub>
 
 ## Install
 
