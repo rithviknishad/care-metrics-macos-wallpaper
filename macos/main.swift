@@ -284,7 +284,6 @@ enum AnimationMode: String, CaseIterable {
 final class Prefs {
     private let d = UserDefaults.standard
     init() {
-        // Earlier versions had a plain Pause / Resume toggle: Pause becomes Never.
         if d.object(forKey: "paused") != nil {
             if d.bool(forKey: "paused") { d.set(AnimationMode.never.rawValue, forKey: "animation") }
             d.removeObject(forKey: "paused")
