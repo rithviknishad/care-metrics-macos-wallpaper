@@ -2,7 +2,7 @@
 //
 // Each screen gets a borderless window at the desktop window level (above the
 // system wallpaper, below Finder's icons) hosting a WKWebView. A menu bar item
-// controls heart rate, effects, appearance and frame rate.
+// controls when it animates, heart rate, effects, appearance and frame rate.
 
 import AppKit
 import IOKit.ps
@@ -268,16 +268,37 @@ enum MetricsFeed {
 
 // MARK: - Preferences
 
+/// When the scene animates, like Low Power Mode's choices in System Settings › Battery.
+enum AnimationMode: String, CaseIterable {
+    case always, powerAdapter, never
+
+    var title: String {
+        switch self {
+        case .always: "Always"
+        case .powerAdapter: "Only on Power Adapter"
+        case .never: "Never"
+        }
+    }
+}
+
 final class Prefs {
     private let d = UserDefaults.standard
     init() {
+        if d.object(forKey: "paused") != nil {
+            if d.bool(forKey: "paused") { d.set(AnimationMode.never.rawValue, forKey: "animation") }
+            d.removeObject(forKey: "paused")
+        }
         d.register(defaults: [
             "bpm": 46, "ecg": true, "ripple": true, "ambient": true, "cursor": true,
-            "theme": "system", "fps": 0, "paused": false, // fps 0 = auto
+            "theme": "system", "fps": 0, "animation": AnimationMode.always.rawValue, // fps 0 = auto
             "density": 5, "size": 1.0, "metrics": true,
         ])
     }
     var bpm: Int { get { d.integer(forKey: "bpm") } set { d.set(newValue, forKey: "bpm") } }
+    var animation: AnimationMode {
+        get { d.string(forKey: "animation").flatMap(AnimationMode.init(rawValue:)) ?? .always }
+        set { d.set(newValue.rawValue, forKey: "animation") }
+    }
     var fps: Int { get { d.integer(forKey: "fps") } set { d.set(newValue, forKey: "fps") } }
     var theme: String { get { d.string(forKey: "theme") ?? "system" } set { d.set(newValue, forKey: "theme") } }
     var density: Int { get { d.integer(forKey: "density") } set { d.set(newValue, forKey: "density") } }
@@ -293,16 +314,30 @@ final class Prefs {
     }
     subscript(flag: String) -> Bool { get { d.bool(forKey: flag) } set { d.set(newValue, forKey: flag) } }
 
+    /// True unless the Mac is running on its battery (or a UPS). Macs without a battery are always on power.
+    static var onPowerAdapter: Bool {
+        let source = IOPSGetProvidingPowerSourceType(nil)?.takeUnretainedValue() as String?
+        return source != "Battery Power" && source != "UPS Power"
+    }
+
+    /// Whether the scene holds a still frame right now, given the Animation setting and the power source.
+    var paused: Bool {
+        switch animation {
+        case .always: false
+        case .powerAdapter: !Prefs.onPowerAdapter
+        case .never: true
+        }
+    }
+
     /// Frame rate actually used: Auto drops to 30 fps on battery or in Low Power Mode.
     var effectiveFPS: Int {
         if fps > 0 { return fps }
-        let source = IOPSGetProvidingPowerSourceType(nil)?.takeUnretainedValue() as String?
-        return source == "Battery Power" || ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : 60
+        return !Prefs.onPowerAdapter || ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : 60
     }
 
     var json: String {
         let o: [String: Any] = [
-            "bpm": bpm, "fps": effectiveFPS, "theme": theme, "paused": self["paused"], "density": density, "size": size, "metrics": self["metrics"],
+            "bpm": bpm, "fps": effectiveFPS, "theme": theme, "paused": paused, "density": density, "size": size, "metrics": self["metrics"],
             "ecg": self["ecg"], "ripple": self["ripple"], "ambient": self["ambient"], "cursor": self["cursor"],
         ]
         let data = (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data("{}".utf8)
@@ -337,6 +372,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     var mouseMonitor: Any?
     var mouseScreen: CGDirectDisplayID?
     var asleep = false
+    /// The settings the pages were last given, so power notifications only push real changes.
+    var pushedJSON: String?
     lazy var metrics: CareMetrics? = prefs.cachedMetrics
     var metricsTask: Task<Void, Never>?
     var snapshotRequest: (delay: Double, path: String)?
@@ -354,6 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         menu.delegate = self
         statusItem.menu = menu
 
+        pushedJSON = prefs.json // what new pages are injected with
         syncScreens()
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
@@ -463,8 +501,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
 
     func push() {
+        let json = prefs.json
+        pushedJSON = json
         for h in hosts.values { injectConfig(into: h.webView) }
-        run("set(\(prefs.json))", on: hosts.values)
+        run("set(\(json))", on: hosts.values)
         updateMouseMonitor()
     }
 
@@ -519,9 +559,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         run("visible(\(visible))", on: [host])
     }
 
+    /// Plugging in, unplugging or Low Power Mode can change the frame rate and, with Animation set to
+    /// Only on Power Adapter, whether the scene runs. Battery-level updates change neither, so they cost nothing.
     @objc func powerChanged() {
-        let fps = prefs.effectiveFPS
-        run("set({fps: \(fps)})", on: hosts.values)
+        if prefs.json != pushedJSON { push() }
     }
 
     @objc func goDormant() {
@@ -539,7 +580,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     // MARK: Cursor glow
 
     func updateMouseMonitor() {
-        let want = prefs["cursor"] && !prefs["paused"] && !asleep
+        let want = prefs["cursor"] && !prefs.paused && !asleep
         if want, mouseMonitor == nil {
             mouseMonitor = NSEvent.addGlobalMonitorForEvents(
                 matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
@@ -571,7 +612,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         let title = NSMenuItem(title: "Care Live Wallpaper", action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
-        menu.addItem(item(prefs["paused"] ? "Resume Animation" : "Pause Animation", #selector(togglePause)))
+
+        let anim = NSMenu()
+        for mode in AnimationMode.allCases {
+            anim.addItem(item(mode.title, #selector(setAnimation), mode.rawValue, on: prefs.animation == mode))
+        }
+        if prefs.animation == .powerAdapter, !Prefs.onPowerAdapter {
+            anim.addItem(.separator())
+            let note = NSMenuItem(title: "Paused while on battery", action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            anim.addItem(note)
+        }
+        menu.addItem(submenu("Animation", anim))
         menu.addItem(.separator())
 
         let rate = NSMenu()
@@ -637,7 +689,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         return i
     }
 
-    @objc func togglePause() { prefs["paused"].toggle(); push() }
+    @objc func setAnimation(_ sender: NSMenuItem) {
+        prefs.animation = (sender.representedObject as? String).flatMap(AnimationMode.init(rawValue:)) ?? .always
+        push()
+    }
     @objc func setBPM(_ sender: NSMenuItem) { prefs.bpm = sender.representedObject as? Int ?? 46; push() }
     @objc func setSize(_ sender: NSMenuItem) { prefs.size = sender.representedObject as? Double ?? 1; push() }
     @objc func setFPS(_ sender: NSMenuItem) { prefs.fps = sender.representedObject as? Int ?? 0; push() }

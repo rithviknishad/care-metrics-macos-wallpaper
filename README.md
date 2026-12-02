@@ -49,6 +49,7 @@ To keep it, drag `build/Care Live Wallpaper.app` into `/Applications`, then turn
 
 | Menu | Choices |
 | --- | --- |
+| Animation | Always (default), Only on Power Adapter (holds a still frame on battery and starts again when you plug in), Never |
 | Heart Rate | Sleeping 40 · Calm 46 (default) · Resting 56 · Active 72 bpm |
 | Mark Size | Small, Medium (default, about 1/6 of the screen height), Large |
 | Effects | ECG trace, heartbeat ripples, ambient pixels, cursor glow, Care metrics |
